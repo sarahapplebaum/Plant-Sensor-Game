@@ -1,0 +1,36 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 70973f46027ed4c7a87f779aba9cc2aa, type: 3}
+  m_Name: GameConfig
+  m_EditorClassIdentifier: Sprout::Sprout.GameConfig
+  udpPort: 5005
+  plantId: plant1
+  offlineTimeoutSeconds: 15
+  defaultDryRaw: 3000
+  defaultWetRaw: 1300
+  calibrationCaptureSeconds: 5
+  smoothingSamples: 5
+  hysteresisMargin: 3
+  parchedMax: 15
+  thirstyMax: 35
+  happyMax: 70
+  contentMax: 85
+  wateringRisePoints: 10
+  wateringWindowSeconds: 30
+  wateringCooldownSeconds: 120
+  maxHealth: 100
+  drainPerGameMinute: 1
+  regenPerGameMinute: 2
+  lightWiltBelow: 60
+  heavyWiltBelow: 30
+  defaultTimeScale: 1
+  simulatedIntervalSeconds: 0.5
