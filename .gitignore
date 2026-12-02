@@ -112,3 +112,8 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# Sprout firmware: Wi-Fi password stays local
+Firmware/**/secrets.h
+Firmware/**/.pio/
+Firmware/**/.vscode/

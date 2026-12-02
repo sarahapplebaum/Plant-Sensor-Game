@@ -26,14 +26,13 @@ namespace Sprout
         [SerializeField] GameObject leavesHeavyWilt;
         [SerializeField] GameObject leavesDead;
 
-        [Header("Drink effects")]
-        [SerializeField] ParticleSystem droplets;
+        [Header("Effects")]
+        [Tooltip("Plays when the plant becomes Happy.")]
         [SerializeField] ParticleSystem sparkles;
 
         [Header("Audio")]
         [Tooltip("Set Spatial Blend to 0 (2D) so sounds play at the same volume wherever the camera is.")]
         [SerializeField] AudioSource audioSource;
-        [SerializeField] AudioClip drinkClip;
         [SerializeField] AudioClip happyChirpClip;
         [SerializeField] AudioClip sadSighClip;
         [SerializeField] AudioClip deathClip;
@@ -41,8 +40,10 @@ namespace Sprout
         [Header("Animation")]
         [SerializeField] float swayDegrees = 4f;
         [SerializeField] float swaySpeed = 1.5f;
-        [SerializeField] float thirstyDroopDegrees = 8f;
-        [SerializeField] float parchedDroopDegrees = 18f;
+        [Tooltip("How far the plant leans while sleeping.")]
+        [SerializeField] float sleepingDroopDegrees = 6f;
+        [Tooltip("How far the plant leans while something is wrong.")]
+        [SerializeField] float unhappyDroopDegrees = 18f;
         [SerializeField] float bounceHeight = 0.15f;
         [SerializeField] float bounceSeconds = 0.4f;
 
@@ -50,7 +51,7 @@ namespace Sprout
         Mood shownMood;
         WiltLevel shownWilt;
         float currentAngle;
-        float bounce;                                   // extra height from the drink bounce
+        float bounce;                                   // extra height from the happy bounce
         Vector3 startScale = Vector3.one;
         Quaternion startRotation = Quaternion.identity; // 3D models often import already rotated
 
@@ -77,19 +78,20 @@ namespace Sprout
             ShowLeaves(wilt);
         }
 
-        public void PlayDrink()
+        // Called once each time the mood changes.
+        public void PlayMoodChange(Mood mood)
         {
-            if (droplets != null) droplets.Play();
-            if (sparkles != null) sparkles.Play();
-            PlayClip(drinkClip);
-            StopAllCoroutines();
-            StartCoroutine(Bounce());
-        }
-
-        public void PlayMoodSound(Mood mood)
-        {
-            if (mood == Mood.Happy) PlayClip(happyChirpClip);
-            else if (mood != Mood.Content) PlayClip(sadSighClip); // Thirsty, Parched or Soggy
+            if (mood == Mood.Happy)
+            {
+                PlayClip(happyChirpClip);
+                if (sparkles != null) sparkles.Play();
+                StopAllCoroutines();
+                StartCoroutine(Bounce());
+            }
+            else if (mood != Mood.Sleeping)
+            {
+                PlayClip(sadSighClip); // one of the "Too ..." moods
+            }
         }
 
         public void PlayDeath()
@@ -115,7 +117,7 @@ namespace Sprout
 
         // ---------- Animation ----------
 
-        // Every frame: sway when happy, droop when thirsty or parched.
+        // Every frame: sway when happy, lean a little when sleeping, droop when something is wrong.
         // The plant leans left and right (around the Z axis), facing a camera that looks along +Z.
         void Update()
         {
@@ -125,8 +127,8 @@ namespace Sprout
             if (shownWilt != WiltLevel.Dead)
             {
                 if (shownMood == Mood.Happy) targetAngle = Mathf.Sin(Time.time * swaySpeed) * swayDegrees;
-                if (shownMood == Mood.Thirsty) targetAngle = -thirstyDroopDegrees;
-                if (shownMood == Mood.Parched) targetAngle = -parchedDroopDegrees;
+                else if (shownMood == Mood.Sleeping) targetAngle = -sleepingDroopDegrees;
+                else targetAngle = -unhappyDroopDegrees;
             }
 
             // Move part of the way toward the target each frame, for a smooth ease.

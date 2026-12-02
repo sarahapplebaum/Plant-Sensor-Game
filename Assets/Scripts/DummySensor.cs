@@ -2,75 +2,122 @@ using UnityEngine;
 
 namespace Sprout
 {
-    // Pretends to be the ESP32, so you can play with no hardware.
+    // Pretends to be the Multi-Sensor Stick, so you can play with no hardware.
     // Every few moments it hands a made-up reading to the PlantSensor.
     // The PlantSensor only uses these readings while "Use dummy data" is on.
     //
     // Two modes:
-    //   Slider  the reading is whatever the Settings slider is set to
-    //   Auto    the soil slowly dries out, stays dry for a while, then gets watered, over and over
+    //   Sliders  the readings are whatever the Settings sliders are set to
+    //   Auto     a day-and-night cycle: bright and warm at noon, dark and cool at night.
+    //            It runs on game time, so a higher Time scale makes the days pass faster.
     public class DummySensor : MonoBehaviour
     {
         [SerializeField] GameConfig config;
         [SerializeField] PlantSensor sensor;
+        [Tooltip("Auto mode reads the Time scale from here.")]
+        [SerializeField] Plant plant;
 
-        [Tooltip("On: run the dry-and-water cycle by itself. Off: use the slider value.")]
+        [Tooltip("On: run the day-and-night cycle by itself. Off: use the slider values.")]
         [SerializeField] bool autoMode = false;
-        [Tooltip("The slider value. Lower = wetter, like a real sensor.")]
-        [Range(0, 4095)] [SerializeField] int sliderRaw = 2200;
+        [SerializeField] float sliderLux = 1000f;
+        [SerializeField] float sliderTemperatureC = 21f;
+        [SerializeField] float sliderHumidity = 50f;
 
         public bool AutoMode { get { return autoMode; } }
-        public int SliderRaw { get { return sliderRaw; } }
-        public int CurrentRaw { get; private set; } // the last reading sent
+        public float SliderLux { get { return sliderLux; } }
+        public float SliderTemperatureC { get { return sliderTemperatureC; } }
+        public float SliderHumidity { get { return sliderHumidity; } }
+
+        // The last reading sent
+        public float CurrentLux { get; private set; }
+        public float CurrentTemperatureC { get; private set; }
+        public float CurrentHumidity { get; private set; }
+
+        // Auto mode's clock, in game hours: 0 = midnight, 12 = noon.
+        public float GameHour { get; private set; } = 8f;
 
         float nextReadingTime;
-        float cycleSeconds; // how far we are into the current dry-and-water cycle
 
         void Update()
         {
-            if (autoMode) cycleSeconds += Time.deltaTime;
+            if (autoMode)
+            {
+                // Move the clock forward, wrapping round after 24 hours.
+                GameHour = (GameHour + Time.deltaTime * plant.TimeScale / 3600f) % 24f;
+            }
 
             // Send a reading every few moments, like the real sensor would.
             if (Time.time < nextReadingTime) return;
             nextReadingTime = Time.time + config.dummyIntervalSeconds;
 
-            int raw;
-            if (autoMode) raw = AutoRaw();
-            else raw = sliderRaw;
+            float lux, temperatureC, humidity;
+            if (autoMode)
+            {
+                float sun = SunStrength(GameHour); // 0 at night, 1 at noon
+                lux = config.autoNoonLux * sun;
+                temperatureC = Mathf.Lerp(config.autoNightTemperatureC, config.autoNoonTemperatureC, sun);
+                humidity = Mathf.Lerp(config.autoNightHumidity, config.autoNoonHumidity, sun);
+            }
+            else
+            {
+                lux = sliderLux;
+                temperatureC = sliderTemperatureC;
+                humidity = sliderHumidity;
+            }
 
             // Real sensors are never perfectly steady, so add a little random wobble.
-            raw += Random.Range(-config.dummyNoiseRaw, config.dummyNoiseRaw + 1);
-            CurrentRaw = Mathf.Clamp(raw, 0, 4095);
+            lux += lux * Random.Range(-config.dummyLuxNoise, config.dummyLuxNoise);
+            temperatureC += Random.Range(-config.dummyTemperatureNoise, config.dummyTemperatureNoise);
+            humidity += Random.Range(-config.dummyHumidityNoise, config.dummyHumidityNoise);
 
-            sensor.ReceiveDummyReading(CurrentRaw);
+            CurrentLux = Mathf.Max(lux, 0f);
+            CurrentTemperatureC = temperatureC;
+            CurrentHumidity = Mathf.Clamp(humidity, 0f, 100f);
+
+            sensor.ReceiveDummyReading(CurrentLux, CurrentTemperatureC, CurrentHumidity);
         }
 
         // ---------- Called by the HUD ----------
 
-        public void SetSliderRaw(float value)
+        public void SetSliderLux(float lux)
         {
-            sliderRaw = Mathf.Clamp(Mathf.RoundToInt(value), 0, 4095);
+            sliderLux = Mathf.Max(lux, 0f);
+        }
+
+        public void SetSliderTemperature(float temperatureC)
+        {
+            sliderTemperatureC = temperatureC;
+        }
+
+        public void SetSliderHumidity(float humidity)
+        {
+            sliderHumidity = Mathf.Clamp(humidity, 0f, 100f);
         }
 
         public void SetAutoMode(bool on)
         {
-            // Turning auto off? Keep the soil where the cycle left it.
-            if (autoMode && !on) sliderRaw = CurrentRaw;
+            // Turning auto off? Keep the readings where the cycle left them.
+            if (autoMode && !on)
+            {
+                sliderLux = CurrentLux;
+                sliderTemperatureC = CurrentTemperatureC;
+                sliderHumidity = CurrentHumidity;
+            }
 
             autoMode = on;
-            cycleSeconds = 0f; // turning auto on starts with freshly watered soil
+            if (on) GameHour = 8f; // start on a fresh morning
         }
 
         // ---------- Auto mode ----------
 
-        // Dry out from wet to dry, stay dry for a while, then "water" and start again.
-        int AutoRaw()
+        // How strong the sun is at a given hour: 0 before sunrise, rising to 1 at midday, 0 after sunset.
+        // Sin goes 0 -> 1 -> 0 as its input goes 0 -> PI/2 -> PI, which makes a nice smooth day.
+        float SunStrength(float hour)
         {
-            float cycleLength = config.autoDryingSeconds + config.autoStayDrySeconds;
-            if (cycleSeconds >= cycleLength) cycleSeconds = 0f; // watered! back to wet
+            if (hour < config.autoSunriseHour || hour > config.autoSunsetHour) return 0f;
 
-            float progress = Mathf.Clamp01(cycleSeconds / config.autoDryingSeconds); // 0 = wet, 1 = dry
-            return Mathf.RoundToInt(Mathf.Lerp(config.autoWetRaw, config.autoDryRaw, progress));
+            float dayProgress = (hour - config.autoSunriseHour) / (config.autoSunsetHour - config.autoSunriseHour);
+            return Mathf.Sin(dayProgress * Mathf.PI);
         }
     }
 }

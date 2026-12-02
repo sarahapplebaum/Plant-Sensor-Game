@@ -15,22 +15,32 @@ MonoBehaviour:
   udpPort: 5005
   plantId: plant1
   offlineTimeoutSeconds: 15
-  defaultDryRaw: 3000
-  defaultWetRaw: 1300
-  calibrationCaptureSeconds: 5
   smoothingSamples: 5
-  hysteresisMargin: 3
-  parchedMax: 15
-  thirstyMax: 35
-  happyMax: 70
-  contentMax: 85
-  wateringRisePoints: 10
-  wateringWindowSeconds: 30
-  wateringCooldownSeconds: 120
+  minLux: 200
+  maxLux: 25000
+  luxMargin: 20
+  nightBelowLux: 10
+  maxSleepGameHours: 12
+  minTemperatureC: 16
+  maxTemperatureC: 28
+  temperatureMargin: 0.5
+  minHumidity: 30
+  maxHumidity: 70
+  humidityMargin: 2
   maxHealth: 100
-  drainPerGameMinute: 1
-  regenPerGameMinute: 2
+  regenPerGameHour: 12
+  drainPerGameHour: 6
   lightWiltBelow: 60
   heavyWiltBelow: 30
   defaultTimeScale: 1
-  simulatedIntervalSeconds: 0.5
+  dummyIntervalSeconds: 0.5
+  dummyLuxNoise: 0.05
+  dummyTemperatureNoise: 0.1
+  dummyHumidityNoise: 0.5
+  autoSunriseHour: 6
+  autoSunsetHour: 20
+  autoNoonLux: 3000
+  autoNightTemperatureC: 18
+  autoNoonTemperatureC: 25
+  autoNightHumidity: 55
+  autoNoonHumidity: 40

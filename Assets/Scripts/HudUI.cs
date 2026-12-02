@@ -1,78 +1,88 @@
-using System.Collections;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace Sprout
 {
-    // The on-screen UI: HUD bars, plus the Calibration, Settings and Death panels.
+    // The on-screen UI: HUD bars, plus the Settings and Death panels.
     // Every frame it reads values from the Plant, PlantSensor and DummySensor and shows them.
     // Buttons and sliders pass what the player does back to them.
     public class HudUI : MonoBehaviour
     {
+        // What each bar shows, from its left edge to its right edge.
+        const float BarMinTemperatureC = 0f;
+        const float BarMaxTemperatureC = 40f;
+        const float BarMinHumidity = 0f;
+        const float BarMaxHumidity = 100f;
+        // Light goes from 0 lux (night) to 100,000 lux (bright sun), far too wide for a normal bar.
+        // So the light bar and slider use a log scale: each step of 1 is 10x brighter.
+        //   0 = 1 lux, 1 = 10 lux, 2 = 100 lux, 3 = 1,000 lux, 4 = 10,000 lux, 5 = 100,000 lux
+        const float BarMaxLightSteps = 5f;
+
+        static readonly Color GoodColor = Color.white;
+        static readonly Color ProblemColor = new Color(1f, 0.6f, 0.3f); // orange
+
         [SerializeField] Plant plant;
         [SerializeField] DummySensor dummySensor;
 
         [Header("HUD")]
-        [Tooltip("Min 0, Max 100. Turn Interactable off.")]
-        [SerializeField] Slider moistureBar;
-        [Tooltip("Four thin lines inside the moisture bar. They're moved to each mood threshold at start.")]
-        [SerializeField] RectTransform[] bandMarkers = new RectTransform[4];
-        [Tooltip("Min 0, Max 100. Turn Interactable off.")]
+        [SerializeField] TMP_Text lightLabel;
+        [Tooltip("Turn Interactable off. Min and Max are set by this script.")]
+        [SerializeField] Slider lightBar;
+        [Tooltip("Two thin lines inside the bar: the low and high ends of the good range. Moved into place at start.")]
+        [SerializeField] RectTransform[] lightMarkers = new RectTransform[2];
+
+        [SerializeField] TMP_Text temperatureLabel;
+        [SerializeField] Slider temperatureBar;
+        [SerializeField] RectTransform[] temperatureMarkers = new RectTransform[2];
+
+        [SerializeField] TMP_Text humidityLabel;
+        [SerializeField] Slider humidityBar;
+        [SerializeField] RectTransform[] humidityMarkers = new RectTransform[2];
+
+        [SerializeField] TMP_Text healthLabel;
+        [Tooltip("Turn Interactable off. Min and Max are set by this script.")]
         [SerializeField] Slider healthBar;
         [SerializeField] TMP_Text moodLabel;
         [SerializeField] Image sensorStatusIcon;
         [SerializeField] Sprite sensorOnlineSprite;
         [SerializeField] Sprite sensorOfflineSprite;
 
-        [Header("Buttons that open panels")]
-        [SerializeField] Button calibrationButton;
-        [SerializeField] Button settingsButton;
-
-        [Header("Calibration panel")]
-        [SerializeField] GameObject calibrationPanel;
-        [SerializeField] Button captureDryButton;
-        [SerializeField] Button captureWetButton;
-        [SerializeField] Button saveCalibrationButton;
-        [SerializeField] TMP_Text liveRawLabel;
-        [SerializeField] TMP_Text calibrationStatusLabel;
-
         [Header("Settings panel")]
+        [SerializeField] Button settingsButton;
         [SerializeField] GameObject settingsPanel;
         [SerializeField] TMP_InputField udpPortInput;
         [Tooltip("Min 1, Max 1440.")]
         [SerializeField] Slider timeScaleSlider;
         [SerializeField] TMP_Text timeScaleLabel;
-        [Tooltip("On: use the DummySensor. Off: use the real ESP32.")]
+        [Tooltip("On: use the DummySensor. Off: use the real sensor stick.")]
         [SerializeField] Toggle useDummyToggle;
-        [Tooltip("On: the dummy soil dries out and gets watered by itself. Off: use the slider below.")]
+        [Tooltip("On: the DummySensor runs a day-and-night cycle by itself. Off: use the sliders below.")]
         [SerializeField] Toggle dummyAutoToggle;
-        [Tooltip("Min 0, Max 4095, Whole Numbers on. Set Direction to Right To Left so dragging right = wetter.")]
-        [SerializeField] Slider dummyRawSlider;
+        [Tooltip("Min and Max are set by this script.")]
+        [SerializeField] Slider dummyLightSlider;
+        [SerializeField] TMP_Text dummyLightLabel;
+        [SerializeField] Slider dummyTemperatureSlider;
+        [SerializeField] TMP_Text dummyTemperatureLabel;
+        [SerializeField] Slider dummyHumiditySlider;
+        [SerializeField] TMP_Text dummyHumidityLabel;
 
         [Header("Death panel")]
         [SerializeField] GameObject deathPanel;
         [SerializeField] Button replantButton;
 
         PlantSensor sensor;
-        int pendingDry;   // captured but not saved yet
-        int pendingWet;
-        bool capturing;
+        GameConfig config;
 
         void Start()
         {
             sensor = plant.Sensor;
-            pendingDry = plant.DryRaw;
-            pendingWet = plant.WetRaw;
+            config = plant.Config;
 
-            PlaceBandMarkers();
+            SetUpBars();
 
             // Tell each button what to do when clicked.
-            calibrationButton.onClick.AddListener(ToggleCalibrationPanel);
             settingsButton.onClick.AddListener(ToggleSettingsPanel);
-            captureDryButton.onClick.AddListener(CaptureDry);
-            captureWetButton.onClick.AddListener(CaptureWet);
-            saveCalibrationButton.onClick.AddListener(SaveCalibration);
             replantButton.onClick.AddListener(plant.Replant);
 
             // Show the current settings first, then listen for changes.
@@ -88,99 +98,52 @@ namespace Sprout
             dummyAutoToggle.SetIsOnWithoutNotify(dummySensor.AutoMode);
             dummyAutoToggle.onValueChanged.AddListener(dummySensor.SetAutoMode);
 
-            dummyRawSlider.SetValueWithoutNotify(dummySensor.SliderRaw);
-            dummyRawSlider.onValueChanged.AddListener(dummySensor.SetSliderRaw);
+            dummyLightSlider.SetValueWithoutNotify(LuxToSteps(dummySensor.SliderLux));
+            dummyLightSlider.onValueChanged.AddListener(OnDummyLightSlider);
 
-            calibrationPanel.SetActive(false);
+            dummyTemperatureSlider.SetValueWithoutNotify(dummySensor.SliderTemperatureC);
+            dummyTemperatureSlider.onValueChanged.AddListener(dummySensor.SetSliderTemperature);
+
+            dummyHumiditySlider.SetValueWithoutNotify(dummySensor.SliderHumidity);
+            dummyHumiditySlider.onValueChanged.AddListener(dummySensor.SetSliderHumidity);
+
             settingsPanel.SetActive(false);
             deathPanel.SetActive(false);
-            ShowPendingCalibration();
         }
 
         void Update()
         {
-            moistureBar.value = plant.Moisture;
+            // Readings: bar, label text, and orange when out of range.
+            lightBar.value = LuxToSteps(plant.Lux);
+            lightLabel.text = "Light " + plant.Lux.ToString("0") + " lux";
+            if (plant.IsSleeping) lightLabel.text += " (night)";
+            lightLabel.color = ColorFor(plant.LightRating);
+
+            temperatureBar.value = plant.TemperatureC;
+            temperatureLabel.text = "Temp " + plant.TemperatureC.ToString("0.0") + " °C";
+            temperatureLabel.color = ColorFor(plant.TemperatureRating);
+
+            humidityBar.value = plant.Humidity;
+            humidityLabel.text = "Humidity " + plant.Humidity.ToString("0") + "%";
+            humidityLabel.color = ColorFor(plant.HumidityRating);
+
             healthBar.value = plant.Health;
-            moodLabel.text = plant.IsDead ? "Dead" : plant.Mood.ToString();
+            healthLabel.text = "Health " + plant.Health.ToString("0");
+
+            moodLabel.text = plant.IsDead ? "Dead" : MoodText(plant.Mood);
             sensorStatusIcon.sprite = sensor.IsOnline ? sensorOnlineSprite : sensorOfflineSprite;
             timeScaleLabel.text = "Time scale: " + plant.TimeScale.ToString("0") + "x";
-            liveRawLabel.text = "Live raw: " + sensor.Raw;
 
-            // In auto mode the slider can't be dragged. It moves by itself to show the auto value.
-            dummyRawSlider.interactable = !dummySensor.AutoMode;
-            if (dummySensor.AutoMode) dummyRawSlider.SetValueWithoutNotify(dummySensor.CurrentRaw);
+            UpdateDummySliders();
 
             if (deathPanel.activeSelf != plant.IsDead) deathPanel.SetActive(plant.IsDead);
         }
 
         // ---------- Panels ----------
 
-        void ToggleCalibrationPanel()
-        {
-            calibrationPanel.SetActive(!calibrationPanel.activeSelf);
-        }
-
         void ToggleSettingsPanel()
         {
             settingsPanel.SetActive(!settingsPanel.activeSelf);
-        }
-
-        // ---------- Calibration ----------
-
-        void CaptureDry()
-        {
-            if (!capturing) StartCoroutine(Capture(true));
-        }
-
-        void CaptureWet()
-        {
-            if (!capturing) StartCoroutine(Capture(false));
-        }
-
-        // Average the sensor value over a few seconds, to smooth out noise.
-        IEnumerator Capture(bool isDry)
-        {
-            if (!sensor.IsOnline)
-            {
-                calibrationStatusLabel.text = "The sensor is offline. Check it's connected first.";
-                yield break;
-            }
-
-            capturing = true;
-            float total = 0f;
-            int count = 0;
-            float endTime = Time.time + plant.Config.calibrationCaptureSeconds;
-
-            while (Time.time < endTime)
-            {
-                total += sensor.Raw;
-                count++;
-                float secondsLeft = endTime - Time.time;
-                calibrationStatusLabel.text = "Capturing... " + secondsLeft.ToString("0.0") + "s";
-                yield return null; // wait one frame
-            }
-            capturing = false;
-
-            int average = Mathf.RoundToInt(total / count);
-            if (isDry) pendingDry = average;
-            else pendingWet = average;
-            ShowPendingCalibration();
-        }
-
-        void SaveCalibration()
-        {
-            if (Mathf.Abs(pendingDry - pendingWet) < 100)
-            {
-                calibrationStatusLabel.text = "Dry and Wet are too close. Capture them again.";
-                return;
-            }
-            plant.SaveCalibration(pendingDry, pendingWet);
-            calibrationStatusLabel.text = "Saved! Dry " + pendingDry + ", Wet " + pendingWet;
-        }
-
-        void ShowPendingCalibration()
-        {
-            calibrationStatusLabel.text = "Dry " + pendingDry + ", Wet " + pendingWet + " (not saved)";
         }
 
         // ---------- Settings ----------
@@ -193,21 +156,122 @@ namespace Sprout
             else udpPortInput.text = sensor.Port.ToString(); // undo bad input
         }
 
+        void OnDummyLightSlider(float steps)
+        {
+            dummySensor.SetSliderLux(StepsToLux(steps));
+        }
+
+        void UpdateDummySliders()
+        {
+            // In auto mode the sliders can't be dragged. They move by themselves to show the auto values.
+            bool auto = dummySensor.AutoMode;
+            dummyLightSlider.interactable = !auto;
+            dummyTemperatureSlider.interactable = !auto;
+            dummyHumiditySlider.interactable = !auto;
+
+            float lux, temperatureC, humidity;
+            if (auto)
+            {
+                lux = dummySensor.CurrentLux;
+                temperatureC = dummySensor.CurrentTemperatureC;
+                humidity = dummySensor.CurrentHumidity;
+                dummyLightSlider.SetValueWithoutNotify(LuxToSteps(lux));
+                dummyTemperatureSlider.SetValueWithoutNotify(temperatureC);
+                dummyHumiditySlider.SetValueWithoutNotify(humidity);
+            }
+            else
+            {
+                lux = dummySensor.SliderLux;
+                temperatureC = dummySensor.SliderTemperatureC;
+                humidity = dummySensor.SliderHumidity;
+            }
+
+            dummyLightLabel.text = "Dummy light: " + lux.ToString("0") + " lux";
+            dummyTemperatureLabel.text = "Dummy temperature: " + temperatureC.ToString("0.0") + " °C";
+            dummyHumidityLabel.text = "Dummy humidity: " + humidity.ToString("0") + "%";
+            if (auto) dummyLightLabel.text += "   (game time " + ClockText(dummySensor.GameHour) + ")";
+        }
+
         // ---------- Helpers ----------
 
-        // Move each marker to its threshold, e.g. 35% of the way along the bar.
-        void PlaceBandMarkers()
+        // Set each bar's range, and move its two markers to the ends of the good range.
+        void SetUpBars()
         {
-            GameConfig config = plant.Config;
-            float[] thresholds = { config.parchedMax, config.thirstyMax, config.happyMax, config.contentMax };
+            SetRange(lightBar, 0f, BarMaxLightSteps);
+            PlaceMarkers(lightBar, lightMarkers, LuxToSteps(config.minLux), LuxToSteps(config.maxLux));
 
-            for (int i = 0; i < bandMarkers.Length && i < thresholds.Length; i++)
+            SetRange(temperatureBar, BarMinTemperatureC, BarMaxTemperatureC);
+            PlaceMarkers(temperatureBar, temperatureMarkers, config.minTemperatureC, config.maxTemperatureC);
+
+            SetRange(humidityBar, BarMinHumidity, BarMaxHumidity);
+            PlaceMarkers(humidityBar, humidityMarkers, config.minHumidity, config.maxHumidity);
+
+            SetRange(healthBar, 0f, config.maxHealth);
+
+            SetRange(dummyLightSlider, 0f, BarMaxLightSteps);
+            SetRange(dummyTemperatureSlider, BarMinTemperatureC, BarMaxTemperatureC);
+            SetRange(dummyHumiditySlider, BarMinHumidity, BarMaxHumidity);
+        }
+
+        static void SetRange(Slider slider, float min, float max)
+        {
+            slider.minValue = min;
+            slider.maxValue = max;
+        }
+
+        // Move each marker to its value, e.g. 30% humidity sits 30% of the way along the bar.
+        static void PlaceMarkers(Slider bar, RectTransform[] markers, float low, float high)
+        {
+            float[] values = { low, high };
+            for (int i = 0; i < markers.Length && i < values.Length; i++)
             {
-                float x = thresholds[i] / 100f;
-                bandMarkers[i].anchorMin = new Vector2(x, 0f);
-                bandMarkers[i].anchorMax = new Vector2(x, 1f);
-                bandMarkers[i].anchoredPosition = Vector2.zero;
+                float x = Mathf.InverseLerp(bar.minValue, bar.maxValue, values[i]); // 0 = left edge, 1 = right edge
+                markers[i].anchorMin = new Vector2(x, 0f);
+                markers[i].anchorMax = new Vector2(x, 1f);
+                markers[i].anchoredPosition = Vector2.zero;
             }
+        }
+
+        // Log scale: 1,000 lux -> 3 steps, because 10 x 10 x 10 = 1,000.
+        static float LuxToSteps(float lux)
+        {
+            return Mathf.Log10(Mathf.Max(lux, 1f)); // below 1 lux shows as 0
+        }
+
+        // The other way: 3 steps -> 10 to the power 3 = 1,000 lux.
+        static float StepsToLux(float steps)
+        {
+            if (steps <= 0f) return 0f; // slider all the way left = pitch dark
+            return Mathf.Pow(10f, steps);
+        }
+
+        static Color ColorFor(Rating rating)
+        {
+            return rating == Rating.Good ? GoodColor : ProblemColor;
+        }
+
+        static string MoodText(Mood mood)
+        {
+            switch (mood)
+            {
+                case Mood.Happy: return "Happy";
+                case Mood.Sleeping: return "Sleeping";
+                case Mood.TooDark: return "Too dark";
+                case Mood.TooBright: return "Too bright";
+                case Mood.TooCold: return "Too cold";
+                case Mood.TooHot: return "Too hot";
+                case Mood.TooDry: return "Air too dry";
+                case Mood.TooHumid: return "Air too humid";
+            }
+            return mood.ToString();
+        }
+
+        // 13.5 -> "13:30"
+        static string ClockText(float hour)
+        {
+            int hours = Mathf.FloorToInt(hour);
+            int minutes = Mathf.FloorToInt((hour - hours) * 60f);
+            return hours.ToString("00") + ":" + minutes.ToString("00");
         }
     }
 }

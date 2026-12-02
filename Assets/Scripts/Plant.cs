@@ -4,23 +4,25 @@ using UnityEngine;
 
 namespace Sprout
 {
-    // The pet's mood, from soil moisture. The order matters: driest first, wettest last.
-    public enum Mood { Parched, Thirsty, Happy, Content, Soggy }
+    // How one reading compares with its good range in the GameConfig.
+    public enum Rating { Low, Good, High }
+
+    // The pet's mood. Happy and Sleeping are fine; the rest name a problem.
+    public enum Mood { Happy, Sleeping, TooDark, TooBright, TooCold, TooHot, TooDry, TooHumid }
 
     // How droopy the plant looks, from health.
     public enum WiltLevel { None, Light, Heavy, Dead }
 
     // The brain of the game. Every frame it:
-    //   1. takes any new reading from the PlantSensor and works out moisture, mood and watering
-    //   2. updates health
-    //   3. tells the PlantView what to show
+    //   1. takes any new reading from the PlantSensor and adds it to the averages
+    //   2. rates light, temperature and humidity as Low, Good or High
+    //   3. picks a mood and updates health
+    //   4. tells the PlantView what to show
     // The HudUI reads the values here to fill in its bars and labels.
     public class Plant : MonoBehaviour
     {
         const string HealthKey = "Sprout.Health";
         const string SavedAtKey = "Sprout.SavedAtUtc";
-        const string DryKey = "Sprout.DryRaw";
-        const string WetKey = "Sprout.WetRaw";
         const string TimeScaleKey = "Sprout.TimeScale";
 
         [SerializeField] GameConfig config;
@@ -29,12 +31,20 @@ namespace Sprout
 
         public GameConfig Config { get { return config; } }
         public PlantSensor Sensor { get { return sensor; } }
-        public float Moisture { get; private set; }  // smoothed, 0-100
+
+        // Smoothed readings
+        public float Lux { get; private set; }
+        public float TemperatureC { get; private set; }
+        public float Humidity { get; private set; }
+
+        public Rating LightRating { get; private set; } = Rating.Good;
+        public Rating TemperatureRating { get; private set; } = Rating.Good;
+        public Rating HumidityRating { get; private set; } = Rating.Good;
+        public bool IsSleeping { get; private set; }
+
         public Mood Mood { get; private set; } = Mood.Happy;
         public float Health { get; private set; }
         public float TimeScale { get; private set; }
-        public int DryRaw { get; private set; }
-        public int WetRaw { get; private set; }
 
         public bool IsDead
         {
@@ -52,26 +62,19 @@ namespace Sprout
             }
         }
 
-        // One moisture value and the time it was measured.
-        struct Sample
-        {
-            public float time;
-            public float moisture;
-        }
-
-        readonly Queue<float> recentMoisture = new Queue<float>();   // for smoothing
-        readonly Queue<Sample> moistureHistory = new Queue<Sample>(); // for spotting a watering
-        float lastWateringTime = float.NegativeInfinity;              // "never"
+        // The last few readings of each kind, for smoothing.
+        readonly Queue<float> recentLux = new Queue<float>();
+        readonly Queue<float> recentTemperature = new Queue<float>();
+        readonly Queue<float> recentHumidity = new Queue<float>();
         int lastReadingCount;
         bool hasReading;
+        float darkGameHours; // how long it has been dark, without a break
 
         // Awake runs before any Start, so saved values are ready when the HUD starts.
         void Awake()
         {
             Health = PlayerPrefs.GetFloat(HealthKey, config.maxHealth);
             TimeScale = PlayerPrefs.GetFloat(TimeScaleKey, config.defaultTimeScale);
-            DryRaw = PlayerPrefs.GetInt(DryKey, config.defaultDryRaw);
-            WetRaw = PlayerPrefs.GetInt(WetKey, config.defaultWetRaw);
         }
 
         void Update()
@@ -80,17 +83,25 @@ namespace Sprout
             if (sensor.ReadingCount != lastReadingCount)
             {
                 lastReadingCount = sensor.ReadingCount;
-                HandleReading(sensor.Raw);
+                AddReading(sensor.Lux, sensor.TemperatureC, sensor.Humidity);
             }
 
-            // 2. Health only changes while the sensor is online,
-            //    so a dead battery never kills the pet.
-            if (sensor.IsOnline && !IsDead)
+            // 2 and 3 only happen while the sensor is online,
+            // so a dead battery never kills the pet.
+            if (sensor.IsOnline && hasReading)
             {
-                UpdateHealth(Time.deltaTime);
+                // Convert real seconds into game-hours. Time scale speeds this up for demos.
+                float gameHours = Time.deltaTime * TimeScale / 3600f;
+
+                UpdateRatings(gameHours); // keeps going after death, so the HUD stays truthful
+                if (!IsDead)
+                {
+                    UpdateMood();
+                    UpdateHealth(gameHours);
+                }
             }
 
-            // 3. Show the result.
+            // 4. Show the result.
             view.Show(Mood, Wilt);
         }
 
@@ -101,120 +112,118 @@ namespace Sprout
 
         // ---------- Readings ----------
 
-        void HandleReading(int raw)
+        // Smooth each value by averaging the last few readings.
+        void AddReading(float lux, float temperatureC, float humidity)
         {
-            // Step 1: turn the raw number into moisture %, averaged over the last few readings.
-            recentMoisture.Enqueue(ToMoisturePercent(raw));
-            while (recentMoisture.Count > config.smoothingSamples)
-            {
-                recentMoisture.Dequeue();
-            }
-            Moisture = Average(recentMoisture);
-
-            // Step 2: pick a mood. The first reading picks directly;
-            // after that, hysteresis stops the mood flickering at band edges.
-            Mood newMood;
-            if (hasReading) newMood = MoodWithHysteresis(Moisture);
-            else newMood = MoodFor(Moisture);
+            Lux = AddAndAverage(recentLux, lux);
+            TemperatureC = AddAndAverage(recentTemperature, temperatureC);
+            Humidity = AddAndAverage(recentHumidity, humidity);
             hasReading = true;
-
-            if (newMood != Mood)
-            {
-                Mood = newMood;
-                if (!IsDead) view.PlayMoodSound(Mood);
-            }
-
-            // Step 3: was the plant just watered?
-            if (JustWatered() && !IsDead)
-            {
-                view.PlayDrink();
-            }
         }
 
-        // Moisture % = (Dry - raw) / (Dry - Wet) x 100, kept between 0 and 100.
-        float ToMoisturePercent(int raw)
+        float AddAndAverage(Queue<float> recent, float value)
         {
-            if (DryRaw == WetRaw) return 0f; // avoid dividing by zero
+            recent.Enqueue(value);
+            while (recent.Count > config.smoothingSamples)
+            {
+                recent.Dequeue();
+            }
 
-            float percent = (DryRaw - raw) / (float)(DryRaw - WetRaw) * 100f;
-            return Mathf.Clamp(percent, 0f, 100f);
+            float total = 0f;
+            foreach (float v in recent)
+            {
+                total += v;
+            }
+            return total / recent.Count;
+        }
+
+        // ---------- Ratings ----------
+
+        void UpdateRatings(float gameHours)
+        {
+            // Night: darkness is fine for a while, because plants rest at night.
+            // Too long in the dark (a cupboard, say) and it becomes a problem.
+            bool isDark = Lux < config.nightBelowLux;
+            if (isDark) darkGameHours += gameHours;
+            else darkGameHours = 0f;
+
+            IsSleeping = isDark && darkGameHours <= config.maxSleepGameHours;
+
+            if (IsSleeping) LightRating = Rating.Good;
+            else LightRating = Rate(LightRating, Lux, config.minLux, config.maxLux, config.luxMargin);
+
+            TemperatureRating = Rate(TemperatureRating, TemperatureC,
+                config.minTemperatureC, config.maxTemperatureC, config.temperatureMargin);
+
+            HumidityRating = Rate(HumidityRating, Humidity,
+                config.minHumidity, config.maxHumidity, config.humidityMargin);
+        }
+
+        // Is the value below, inside or above the good range?
+        static Rating RateFor(float value, float min, float max)
+        {
+            if (value < min) return Rating.Low;
+            if (value > max) return Rating.High;
+            return Rating.Good;
+        }
+
+        // Hysteresis: only change the rating once the value is clearly past the limit,
+        // so a reading wobbling around a limit doesn't flicker between Good and bad.
+        // Example: max 28 °C, margin 0.5.
+        //   While Good, 28.3 °C stays Good. It takes more than 28.5 °C to become High.
+        //   While High, 27.8 °C stays High. It takes 27.5 °C or less to become Good again.
+        static Rating Rate(Rating current, float value, float min, float max, float margin)
+        {
+            // Already bad? Stay bad until the value is safely back inside the range.
+            if (current == Rating.Low && value < min + margin) return Rating.Low;
+            if (current == Rating.High && value > max - margin) return Rating.High;
+
+            // Otherwise, only leave the range once the value is clearly outside it.
+            return RateFor(value, min - margin, max + margin);
         }
 
         // ---------- Mood ----------
 
-        // Which band a moisture value falls in.
-        Mood MoodFor(float moisture)
+        void UpdateMood()
         {
-            if (moisture < config.parchedMax) return Mood.Parched;
-            if (moisture < config.thirstyMax) return Mood.Thirsty;
-            if (moisture < config.happyMax) return Mood.Happy;
-            if (moisture < config.contentMax) return Mood.Content;
-            return Mood.Soggy;
+            Mood newMood = MoodFromRatings();
+            if (newMood != Mood)
+            {
+                Mood = newMood;
+                view.PlayMoodChange(Mood);
+            }
         }
 
-        // Hysteresis: only change mood once moisture is clearly past the band edge.
-        // Example: Happy starts at 35%. Dropping to 33% stays Happy; dropping to 31% becomes Thirsty.
-        Mood MoodWithHysteresis(float moisture)
+        // The mood names one problem. If several readings are bad,
+        // the first one in this list wins.
+        Mood MoodFromRatings()
         {
-            Mood newMood = MoodFor(moisture);
-            if (newMood == Mood) return Mood;
-
-            // Nudge the value a few points back toward the current band.
-            // (Moods are ordered driest to wettest, so "newMood < Mood" means it got drier.)
-            float nudged;
-            if (newMood < Mood) nudged = moisture + config.hysteresisMargin;
-            else nudged = moisture - config.hysteresisMargin;
-
-            // Still outside the current band after the nudge? Then the change is real.
-            if (MoodFor(nudged) == Mood) return Mood;
-            return newMood;
-        }
-
-        // ---------- Watering ----------
-
-        // A watering is a rise of 10+ points within the last 30 seconds.
-        // After one, wait for the cooldown so one watering gives one reaction.
-        bool JustWatered()
-        {
-            float now = Time.time;
-
-            // Remember this moment, and forget ones older than the window.
-            moistureHistory.Enqueue(new Sample { time = now, moisture = Moisture });
-            while (moistureHistory.Peek().time < now - config.wateringWindowSeconds)
-            {
-                moistureHistory.Dequeue();
-            }
-
-            bool coolingDown = now - lastWateringTime < config.wateringCooldownSeconds;
-            if (coolingDown) return false;
-
-            // Find the driest moment in the window.
-            float lowest = Moisture;
-            foreach (Sample sample in moistureHistory)
-            {
-                lowest = Mathf.Min(lowest, sample.moisture);
-            }
-
-            if (Moisture - lowest >= config.wateringRisePoints)
-            {
-                lastWateringTime = now;
-                return true;
-            }
-            return false;
+            if (TemperatureRating == Rating.Low) return Mood.TooCold;
+            if (TemperatureRating == Rating.High) return Mood.TooHot;
+            if (LightRating == Rating.Low) return Mood.TooDark;
+            if (LightRating == Rating.High) return Mood.TooBright;
+            if (HumidityRating == Rating.Low) return Mood.TooDry;
+            if (HumidityRating == Rating.High) return Mood.TooHumid;
+            if (IsSleeping) return Mood.Sleeping;
+            return Mood.Happy;
         }
 
         // ---------- Health ----------
 
-        void UpdateHealth(float seconds)
+        void UpdateHealth(float gameHours)
         {
-            // Convert real seconds into game-minutes. Time scale speeds this up for demos.
-            float gameMinutes = seconds * TimeScale / 60f;
+            // Count how many readings are out of range: 0, 1, 2 or 3.
+            int problems = 0;
+            if (LightRating != Rating.Good) problems++;
+            if (TemperatureRating != Rating.Good) problems++;
+            if (HumidityRating != Rating.Good) problems++;
 
-            float ratePerMinute = 0f;
-            if (Mood == Mood.Parched || Mood == Mood.Soggy) ratePerMinute = -config.drainPerGameMinute;
-            if (Mood == Mood.Happy) ratePerMinute = config.regenPerGameMinute;
+            // No problems: health grows back. Each problem drains it, so two problems drain twice as fast.
+            float ratePerHour;
+            if (problems == 0) ratePerHour = config.regenPerGameHour;
+            else ratePerHour = -config.drainPerGameHour * problems;
 
-            Health = Mathf.Clamp(Health + ratePerMinute * gameMinutes, 0f, config.maxHealth);
+            Health = Mathf.Clamp(Health + ratePerHour * gameHours, 0f, config.maxHealth);
 
             if (IsDead) view.PlayDeath();
         }
@@ -224,6 +233,7 @@ namespace Sprout
         public void Replant()
         {
             Health = config.maxHealth;
+            darkGameHours = 0f;
             SaveHealth();
         }
 
@@ -231,16 +241,6 @@ namespace Sprout
         {
             TimeScale = Mathf.Clamp(scale, 1f, 1440f);
             PlayerPrefs.SetFloat(TimeScaleKey, TimeScale);
-        }
-
-        public void SaveCalibration(int dryRaw, int wetRaw)
-        {
-            DryRaw = dryRaw;
-            WetRaw = wetRaw;
-            PlayerPrefs.SetInt(DryKey, DryRaw);
-            PlayerPrefs.SetInt(WetKey, WetRaw);
-            PlayerPrefs.Save();
-            ForgetReadings(); // old readings used the old calibration
         }
 
         public void UseDummySensor(bool useDummy)
@@ -253,9 +253,11 @@ namespace Sprout
 
         void ForgetReadings()
         {
-            recentMoisture.Clear();
-            moistureHistory.Clear();
+            recentLux.Clear();
+            recentTemperature.Clear();
+            recentHumidity.Clear();
             hasReading = false;
+            darkGameHours = 0f;
         }
 
         void SaveHealth()
@@ -263,18 +265,6 @@ namespace Sprout
             PlayerPrefs.SetFloat(HealthKey, Health);
             PlayerPrefs.SetString(SavedAtKey, DateTime.UtcNow.ToString("o"));
             PlayerPrefs.Save();
-        }
-
-        static float Average(Queue<float> values)
-        {
-            if (values.Count == 0) return 0f;
-
-            float total = 0f;
-            foreach (float value in values)
-            {
-                total += value;
-            }
-            return total / values.Count;
         }
     }
 }

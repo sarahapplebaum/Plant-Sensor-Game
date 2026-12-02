@@ -8,24 +8,31 @@ using UnityEngine;
 
 namespace Sprout
 {
-    // Gets soil readings, either from the real ESP32 over Wi-Fi (UDP)
+    // Gets readings from the Pimoroni Multi-Sensor Stick, either from the real stick over Wi-Fi (UDP)
     // or from a DummySensor, so the game also works with no hardware.
     // UseDummy decides which one it listens to. The other one is ignored.
     //
-    // Other scripts only need three things from here:
-    //   Raw          the latest reading (0-4095, lower = wetter)
-    //   ReadingCount goes up by 1 every time a new reading arrives
-    //   IsOnline     false if no reading has arrived for a while
+    // The stick has three chips. Sprout uses two of them:
+    //   LTR559   light, in lux
+    //   BME280   temperature in °C and humidity in % (it also measures air pressure, which Sprout ignores)
+    //   LSM6DS3  motion. Sprout ignores it.
+    //
+    // Other scripts only need these from here:
+    //   Lux, TemperatureC, Humidity   the latest reading
+    //   ReadingCount                  goes up by 1 every time a new reading arrives
+    //   IsOnline                      false if no reading has arrived for a while
     public class PlantSensor : MonoBehaviour
     {
         const string PortKey = "Sprout.UdpPort";
         const string DummyKey = "Sprout.UseDummy";
 
         [SerializeField] GameConfig config;
-        [Tooltip("Use dummy data instead of the ESP32 the first time the game runs. After that, the Settings panel choice is remembered.")]
+        [Tooltip("Use dummy data instead of the sensor stick the first time the game runs. After that, the Settings panel choice is remembered.")]
         [SerializeField] bool dummyByDefault = true;
 
-        public int Raw { get; private set; }
+        public float Lux { get; private set; }
+        public float TemperatureC { get; private set; }
+        public float Humidity { get; private set; }
         public int ReadingCount { get; private set; }
         public bool UseDummy { get; private set; }
         public int Port { get; private set; }
@@ -84,18 +91,20 @@ namespace Sprout
 
         // ---------- Readings ----------
 
-        void AddReading(int raw)
+        void AddReading(float lux, float temperatureC, float humidity)
         {
-            Raw = raw;
+            Lux = lux;
+            TemperatureC = temperatureC;
+            Humidity = humidity;
             ReadingCount++;
             lastReadingTime = Time.time;
         }
 
         // The DummySensor calls this with each made-up reading.
-        public void ReceiveDummyReading(int raw)
+        public void ReceiveDummyReading(float lux, float temperatureC, float humidity)
         {
             if (!UseDummy) return; // using the real sensor, so ignore dummy data
-            AddReading(raw);
+            AddReading(lux, temperatureC, humidity);
         }
 
         // Turn any packets the background thread received into readings.
@@ -106,22 +115,24 @@ namespace Sprout
             {
                 if (UseDummy) continue; // using dummy data, so ignore Wi-Fi
 
-                int raw = ParsePacket(json);
-                if (raw >= 0) AddReading(raw);
+                Packet packet = ParsePacket(json);
+                if (packet != null) AddReading(packet.lux, packet.tempC, packet.humidity);
             }
         }
 
-        // The ESP32 sends JSON like {"id":"plant1","raw":2140,"t":123456}.
+        // The sensor board sends JSON like {"id":"plant1","lux":412.5,"tempC":22.4,"humidity":47.9}.
         // JsonUtility fills in fields whose names match the JSON keys.
         [Serializable]
         class Packet
         {
             public string id;
-            public int raw = -1; // stays -1 if "raw" is missing
+            public float lux = -1f;        // these defaults are out of range,
+            public float tempC = -999f;    // so a missing key makes the packet invalid
+            public float humidity = -1f;
         }
 
-        // Returns the raw value, or -1 if the packet is broken or from a different plant.
-        int ParsePacket(string json)
+        // Returns the packet, or null if it's broken, from a different plant, or has impossible values.
+        Packet ParsePacket(string json)
         {
             Packet packet;
             try
@@ -130,13 +141,16 @@ namespace Sprout
             }
             catch (ArgumentException)
             {
-                return -1; // not valid JSON
+                return null; // not valid JSON
             }
 
-            if (packet == null) return -1;
-            if (packet.id != config.plantId) return -1;
-            if (packet.raw < 0 || packet.raw > 4095) return -1;
-            return packet.raw;
+            if (packet == null) return null;
+            if (packet.id != config.plantId) return null;
+            // Each chip's measuring range. Anything outside it is a broken reading.
+            if (packet.lux < 0f || packet.lux > 100000f) return null;
+            if (packet.tempC < -40f || packet.tempC > 85f) return null;
+            if (packet.humidity < 0f || packet.humidity > 100f) return null;
+            return packet;
         }
 
         // ---------- UDP networking ----------
