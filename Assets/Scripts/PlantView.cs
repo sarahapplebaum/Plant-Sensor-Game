@@ -105,9 +105,9 @@ namespace Sprout
         void ShowLeaves(WiltLevel wilt)
         {
             SetVisible(leavesHealthy, wilt == WiltLevel.None);
-            SetVisible(leavesLightWilt, wilt == WiltLevel.Light);
-            SetVisible(leavesHeavyWilt, wilt == WiltLevel.Heavy);
-            SetVisible(leavesDead, wilt == WiltLevel.Dead);
+
+            // TODO 12: Do the same for the other three leaves models: light wilt, heavy wilt and dead.
+            // Hint: wilt == WiltLevel.None is true or false, and that's exactly what SetVisible needs.
         }
 
         static void SetVisible(GameObject model, bool visible)
@@ -126,9 +126,12 @@ namespace Sprout
             float targetAngle = 0f;
             if (shownWilt != WiltLevel.Dead)
             {
-                if (shownMood == Mood.Happy) targetAngle = Mathf.Sin(Time.time * swaySpeed) * swayDegrees;
-                else if (shownMood == Mood.Sleeping) targetAngle = -sleepingDroopDegrees;
-                else targetAngle = -unhappyDroopDegrees;
+                // TODO 13: Pick targetAngle from shownMood.
+                //   Happy:     sway back and forth, swayDegrees each way, at swaySpeed.
+                //   Sleeping:  lean by sleepingDroopDegrees.
+                //   Any other mood: lean by unhappyDroopDegrees.
+                // Hint: Mathf.Sin(Time.time * swaySpeed) goes smoothly from -1 to 1 and back, over and over.
+                // A negative angle leans the plant the droopy way. Use if / else if / else.
             }
 
             // Move part of the way toward the target each frame, for a smooth ease.

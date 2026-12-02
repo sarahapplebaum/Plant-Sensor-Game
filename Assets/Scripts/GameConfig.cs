@@ -35,10 +35,13 @@ namespace Sprout
         public float maxSleepGameHours = 12f;
 
         [Header("Temperature (°C, from the BME280)")]
-        public float minTemperatureC = 16f;
-        public float maxTemperatureC = 28f;
-        [Tooltip("Temperature must pass a limit by this many degrees before the rating changes.")]
-        public float temperatureMargin = 0.5f;
+        // TODO 1: Add the three temperature settings. Plant.cs and HudUI.cs already use them,
+        // so the names must match exactly:
+        //   minTemperatureC     the bottom of the good range: 16 °C
+        //   maxTemperatureC     the top of the good range: 28 °C
+        //   temperatureMargin   how far past a limit before the rating changes: 0.5 °C
+        // Hint: copy the pattern of the humidity settings just below. Each one is a public float
+        // with a starting value, like 16f.
 
         [Header("Humidity (% relative humidity, from the BME280)")]
         public float minHumidity = 30f;

@@ -124,17 +124,13 @@ namespace Sprout
         float AddAndAverage(Queue<float> recent, float value)
         {
             recent.Enqueue(value);
-            while (recent.Count > config.smoothingSamples)
-            {
-                recent.Dequeue();
-            }
 
-            float total = 0f;
-            foreach (float v in recent)
-            {
-                total += v;
-            }
-            return total / recent.Count;
+            // TODO 8: Return the average of the last few readings.
+            //   1. While the queue holds more than config.smoothingSamples readings, remove the oldest.
+            //   2. Add up every reading in the queue.
+            //   3. Return the total divided by how many there are.
+            // Hint: a Queue is first in, first out. recent.Dequeue() removes the oldest, and recent.Count
+            // says how many are left. A foreach loop visits each value in turn.
         }
 
         // ---------- Ratings ----------
@@ -174,12 +170,12 @@ namespace Sprout
         //   While High, 27.8 °C stays High. It takes 27.5 °C or less to become Good again.
         static Rating Rate(Rating current, float value, float min, float max, float margin)
         {
-            // Already bad? Stay bad until the value is safely back inside the range.
-            if (current == Rating.Low && value < min + margin) return Rating.Low;
-            if (current == Rating.High && value > max - margin) return Rating.High;
-
-            // Otherwise, only leave the range once the value is clearly outside it.
-            return RateFor(value, min - margin, max + margin);
+            // TODO 9: Add hysteresis, following the example above.
+            //   1. If the rating is already Low, keep it Low until the value is at least min + margin.
+            //   2. If the rating is already High, keep it High until the value is at most max - margin.
+            //   3. Otherwise, rate the value against a range made wider by the margin on both sides.
+            // Hint: steps 1 and 2 each need one if with &&. For step 3, the RateFor method above does
+            // the rating: what min and max should you give it?
         }
 
         // ---------- Mood ----------
@@ -199,29 +195,23 @@ namespace Sprout
         Mood MoodFromRatings()
         {
             if (TemperatureRating == Rating.Low) return Mood.TooCold;
-            if (TemperatureRating == Rating.High) return Mood.TooHot;
-            if (LightRating == Rating.Low) return Mood.TooDark;
-            if (LightRating == Rating.High) return Mood.TooBright;
-            if (HumidityRating == Rating.Low) return Mood.TooDry;
-            if (HumidityRating == Rating.High) return Mood.TooHumid;
-            if (IsSleeping) return Mood.Sleeping;
-            return Mood.Happy;
+
+            // TODO 10: Finish the list, in this order:
+            //   too hot, too dark, too bright, too dry, too humid, sleeping. If nothing is wrong, Happy.
+            // Hint: follow the pattern of the line above. The Mood enum at the top of this file lists
+            // every mood's name. Why does the order matter?
         }
 
         // ---------- Health ----------
 
         void UpdateHealth(float gameHours)
         {
-            // Count how many readings are out of range: 0, 1, 2 or 3.
-            int problems = 0;
-            if (LightRating != Rating.Good) problems++;
-            if (TemperatureRating != Rating.Good) problems++;
-            if (HumidityRating != Rating.Good) problems++;
-
-            // No problems: health grows back. Each problem drains it, so two problems drain twice as fast.
-            float ratePerHour;
-            if (problems == 0) ratePerHour = config.regenPerGameHour;
-            else ratePerHour = -config.drainPerGameHour * problems;
+            // TODO 11: Work out ratePerHour, the change in health per game-hour.
+            //   1. Count how many readings are out of range: 0, 1, 2 or 3.
+            //   2. No problems: health grows back at config.regenPerGameHour.
+            //      Each problem drains it, so two problems drain twice as fast as one.
+            // Hint: start an int at 0 and add 1 for each rating that isn't Rating.Good.
+            // Health goes down when ratePerHour is negative. Declare it as: float ratePerHour;
 
             Health = Mathf.Clamp(Health + ratePerHour * gameHours, 0f, config.maxHealth);
 

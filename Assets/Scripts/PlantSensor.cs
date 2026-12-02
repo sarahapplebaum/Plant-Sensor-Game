@@ -42,7 +42,10 @@ namespace Sprout
             get
             {
                 if (lastReadingTime < 0f) return false; // nothing has arrived yet
-                return Time.time - lastReadingTime < config.offlineTimeoutSeconds;
+
+                // TODO 2: Return true if the last reading arrived recently, false if it's been too long.
+                // Hint: Time.time is "now" in seconds. How many seconds ago was lastReadingTime?
+                // Compare that with config.offlineTimeoutSeconds.
             }
         }
 
@@ -93,11 +96,11 @@ namespace Sprout
 
         void AddReading(float lux, float temperatureC, float humidity)
         {
-            Lux = lux;
-            TemperatureC = temperatureC;
-            Humidity = humidity;
-            ReadingCount++;
-            lastReadingTime = Time.time;
+            // TODO 3: Store the new reading so other scripts can see it.
+            //   1. Copy the three values into the Lux, TemperatureC and Humidity properties.
+            //   2. Add 1 to ReadingCount. (Plant.cs watches it to spot new readings.)
+            //   3. Remember when this reading arrived, for IsOnline.
+            // Hint: for step 3, look at what IsOnline compares lastReadingTime with.
         }
 
         // The DummySensor calls this with each made-up reading.
@@ -145,11 +148,16 @@ namespace Sprout
             }
 
             if (packet == null) return null;
-            if (packet.id != config.plantId) return null;
-            // Each chip's measuring range. Anything outside it is a broken reading.
-            if (packet.lux < 0f || packet.lux > 100000f) return null;
-            if (packet.tempC < -40f || packet.tempC > 85f) return null;
-            if (packet.humidity < 0f || packet.humidity > 100f) return null;
+
+            // TODO 4: Reject bad packets by returning null. Reject the packet if:
+            //   - its id isn't this game's plant (config.plantId)
+            //   - lux is below 0 or above 100000
+            //   - tempC is below -40 or above 85
+            //   - humidity is below 0 or above 100
+            // These are each chip's measuring range. Anything outside it is a broken reading.
+            // Hint: one if per check. || means "or". Look at the Packet class's default values:
+            // why does a missing key also fail these checks?
+
             return packet;
         }
 

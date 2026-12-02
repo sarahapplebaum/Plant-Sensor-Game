@@ -42,13 +42,16 @@ namespace Sprout
         {
             if (autoMode)
             {
-                // Move the clock forward, wrapping round after 24 hours.
-                GameHour = (GameHour + Time.deltaTime * plant.TimeScale / 3600f) % 24f;
+                // TODO 5: Move the clock forward, wrapping round after 24 hours.
+                // Hint: Time.deltaTime is the real seconds since the last frame. Multiply by plant.TimeScale
+                // to speed it up, then divide by 3600 (seconds in an hour) to get game hours.
+                // The % operator gives the remainder, so 25 % 24 is 1.
             }
 
-            // Send a reading every few moments, like the real sensor would.
-            if (Time.time < nextReadingTime) return;
-            nextReadingTime = Time.time + config.dummyIntervalSeconds;
+            // TODO 6: Send a reading every few moments, like the real sensor would.
+            //   1. If it's not yet time for the next reading, stop here.
+            //   2. Otherwise, set the time of the next reading.
+            // Hint: compare Time.time with nextReadingTime. The gap between readings is config.dummyIntervalSeconds.
 
             float lux, temperatureC, humidity;
             if (autoMode)
@@ -114,10 +117,12 @@ namespace Sprout
         // Sin goes 0 -> 1 -> 0 as its input goes 0 -> PI/2 -> PI, which makes a nice smooth day.
         float SunStrength(float hour)
         {
-            if (hour < config.autoSunriseHour || hour > config.autoSunsetHour) return 0f;
-
-            float dayProgress = (hour - config.autoSunriseHour) / (config.autoSunsetHour - config.autoSunriseHour);
-            return Mathf.Sin(dayProgress * Mathf.PI);
+            // TODO 7: Work out the sun's strength.
+            //   1. Before config.autoSunriseHour or after config.autoSunsetHour, return 0.
+            //   2. Work out how far through the day it is, from 0 (sunrise) to 1 (sunset).
+            //   3. Return Mathf.Sin of that times Mathf.PI.
+            // Hint for step 2: (hours since sunrise) / (hours from sunrise to sunset).
+            // Check it: with sunrise at 6 and sunset at 20, 13:00 should give 0.5.
         }
     }
 }

@@ -117,3 +117,4 @@ InitTestScene*.unity*
 Firmware/**/secrets.h
 Firmware/**/.pio/
 Firmware/**/.vscode/
+ANSWER_KEY.md

@@ -119,13 +119,12 @@ namespace Sprout
             if (plant.IsSleeping) lightLabel.text += " (night)";
             lightLabel.color = ColorFor(plant.LightRating);
 
-            temperatureBar.value = plant.TemperatureC;
-            temperatureLabel.text = "Temp " + plant.TemperatureC.ToString("0.0") + " °C";
-            temperatureLabel.color = ColorFor(plant.TemperatureRating);
-
-            humidityBar.value = plant.Humidity;
-            humidityLabel.text = "Humidity " + plant.Humidity.ToString("0") + "%";
-            humidityLabel.color = ColorFor(plant.HumidityRating);
+            // TODO 14: Show temperature and humidity the same way as light: set the bar's value,
+            // the label's text and the label's color.
+            //   Temperature label, one decimal place:  Temp 21.5 °C
+            //   Humidity label, a whole number:        Humidity 48%
+            // Hint: these bars don't need a log scale, so the bar's value is just the reading.
+            // ToString("0.0") gives one decimal place; ToString("0") gives none.
 
             healthBar.value = plant.Health;
             healthLabel.text = "Health " + plant.Health.ToString("0");
@@ -151,7 +150,11 @@ namespace Sprout
         void OnPortEdited(string text)
         {
             int port;
-            bool valid = int.TryParse(text, out port) && port > 0 && port <= 65535;
+
+            // TODO 15: Set valid to true only if text is a whole number from 1 to 65535 (the range of port numbers).
+            // Hint: int.TryParse(text, out port) returns true if text is a number, and puts that number in port.
+            // Join the three checks with &&.
+
             if (valid) sensor.SetPort(port);
             else udpPortInput.text = sensor.Port.ToString(); // undo bad input
         }
@@ -242,7 +245,9 @@ namespace Sprout
         static float StepsToLux(float steps)
         {
             if (steps <= 0f) return 0f; // slider all the way left = pitch dark
-            return Mathf.Pow(10f, steps);
+
+            // TODO 16: Turn steps back into lux: the opposite of LuxToSteps above.
+            // Hint: "10 to the power of steps". Mathf.Pow(a, b) works out a to the power b.
         }
 
         static Color ColorFor(Rating rating)
